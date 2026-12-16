@@ -146,7 +146,9 @@ try {
         status = message;
       }
     }
-    db.data[user][title].status ||= status;
+    // A retry can recover from an error. Keep the original claim when GOG later says "Already claimed".
+    const game = db.data[user][title];
+    if (!['claimed', 'existed'].includes(game.status)) game.status = status;
     notify_games.push({ title, url, status });
 
     if (status == 'claimed' && !cfg.gog_newsletter) {
