@@ -8,10 +8,11 @@ import { resolve, jsonDb, datetime, dateFromStr, filenamify, prompt, confirm, no
 import { cfg } from './src/config.js';
 import { getMobileGames } from './src/epic-games-mobile.js';
 
-const getGameUrls = async () => {
-  // const params = new URLSearchParams({ locale: 'en-US', country: 'US', allowCountries: 'US' });
-  // const body = await (await fetch(`https://store-site-backend-static-ipv4.ak.epicgames.com/freeGamesPromotions?${params}`)).json();
-  const body = await (await fetch('https://store-site-backend-static-ipv4.ak.epicgames.com/freeGamesPromotions')).json();
+const getGameUrls = async (country, body) => {
+  if (!body) {
+    const params = country ? `?${new URLSearchParams({ locale: 'en-US', country, allowCountries: country })}` : '';
+    body = await (await fetch(`https://store-site-backend-static-ipv4.ak.epicgames.com/freeGamesPromotions${params}`)).json();
+  }
   const now = new Date();
   const slug = ({ catalogNs, offerMappings, productSlug, urlSlug }) =>
     catalogNs?.mappings?.find(m => m.pageType === 'productHome')?.pageSlug ?? catalogNs?.mappings?.[0]?.pageSlug
@@ -89,6 +90,12 @@ try {
     { name: 'HasAcceptedAgeGates', value: 'USK:9007199254740991,general:18,EPIC SUGGESTED RATING:18', domain: 'store.epicgames.com', path: '/' }, // gets rid of 'To continue, please provide your date of birth', https://github.com/vogler/free-games-claimer/issues/275, USK number doesn't seem to matter, cookie from 'Fallout 3: Game of the Year Edition'
   ]);
 
+  const isPromotions = r => r.url().includes('/freeGamesPromotions') && r.ok();
+  let promotions;
+  page.on('response', r => {
+    if (isPromotions(r)) promotions = r;
+  });
+
   await page.goto(URL_CLAIM, { waitUntil: 'domcontentloaded' }); // 'domcontentloaded' faster than default 'load' https://playwright.dev/docs/api/class-page#page-goto
 
   if (cfg.time) console.timeEnd('startup');
@@ -103,6 +110,7 @@ try {
     if (cfg.novnc_port) console.info(`Open http://localhost:${cfg.novnc_port} to login inside the docker container.`);
     if (!cfg.debug) context.setDefaultTimeout(cfg.login_timeout); // give user some extra time to log in
     console.info(`Login timeout is ${cfg.login_timeout / 1000} seconds!`);
+    promotions = null; // discard pre-login response
     await page.goto(URL_LOGIN, { waitUntil: 'domcontentloaded' });
     if (cfg.eg_email && cfg.eg_password) console.info('Using email and password from environment.');
     else console.info('Press ESC to skip the prompts if you want to login in the browser (not possible in headless mode).');
@@ -151,20 +159,22 @@ try {
     await page.waitForURL(URL_CLAIM);
     if (!cfg.debug) context.setDefaultTimeout(cfg.timeout);
   }
+  promotions ??= await page.waitForResponse(isPromotions, { timeout: 5000 }).catch(() => null);
+  const country = promotions && new URL(promotions.url()).searchParams.get('country') || undefined;
   user = await page.locator('egs-navigation').getAttribute('displayname'); // 'null' if !isloggedin
-  console.log(`Signed in as ${user}`);
+  console.log(`Signed in as ${user}${country ? ` (${country})` : ''}`);
   db.data[user] ||= {};
   if (cfg.time) console.timeEnd('login');
   if (cfg.time) console.time('claim all games');
 
-  const urls = await getGameUrls();
+  const urls = await getGameUrls(country, await promotions?.json().catch(() => null));
   if (!urls.length) console.error('Seems like currently there are no free games available in your region...'); // see https://github.com/vogler/free-games-claimer/issues/210#issuecomment-1727420943
 
   // Free mobile games - https://github.com/vogler/free-games-claimer/issues/474
   // https://egs-platform-service.store.epicgames.com/api/v2/public/discover/home?count=10&country=DE&locale=en&platform=android&start=0&store=EGS
   if (cfg.eg_mobile) {
     console.log('Including mobile games...');
-    const mobileGames = await getMobileGames(context);
+    const mobileGames = await getMobileGames(context, country);
     urls.push(...mobileGames.map(x => x.url));
   }
 

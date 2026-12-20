@@ -1,7 +1,7 @@
 // following https://github.com/vogler/free-games-claimer/issues/474
 
-const get = async (page, platform = 'android') => { // or ios
-  await page.goto(`https://egs-platform-service.store.epicgames.com/api/v2/public/discover/home?count=10&country=DE&locale=en&platform=${platform}&start=0&store=EGS`);
+const get = async (page, platform = 'android', country = 'DE') => { // or ios
+  await page.goto(`https://egs-platform-service.store.epicgames.com/api/v2/public/discover/home?count=10&country=${country}&locale=en&platform=${platform}&start=0&store=EGS`);
   const response = await page.innerText('body');
   return JSON.parse(response);
 };
@@ -36,20 +36,20 @@ const get = async (page, platform = 'android') => { // or ios
 
 const url = s => `https://store.epicgames.com/en-US/p/${s}`;
 
-export const getPlatformGames = async (page, platform) => {
-  const json = await get(page, platform);
+export const getPlatformGames = async (page, platform, country) => {
+  const json = await get(page, platform, country);
   const free_game = json.data.filter(x => x.type == 'freeGame')[0];
   // console.log(free_game);
-  return free_game.offers.map(offer => {
+  return (free_game?.offers ?? []).map(offer => {
     const c = offer.content;
     // console.log(c.purchase)
     return { title: c.title, url: url(c.mapping.slug) };
   });
 };
 
-export const getMobileGames = async (context) => {
+export const getMobileGames = async (context, country) => {
   const page = await context.newPage();
-  const r = [...await getPlatformGames(page, 'android'), ...await getPlatformGames(page, 'ios')];
+  const r = [...await getPlatformGames(page, 'android', country), ...await getPlatformGames(page, 'ios', country)];
   await page.close();
   return r;
 };
