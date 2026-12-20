@@ -196,7 +196,7 @@ try {
         game.existed.push(datetime());
       }
     }
-    if (game?.status == 'claimed') {
+    if (['claimed', 'existed', 'manual'].includes(game?.status)) {
       console.log('Already claimed, skipping:', url);
       if (cfg.time) console.timeEnd('claim game');
       continue;
