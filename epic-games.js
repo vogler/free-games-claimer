@@ -194,13 +194,22 @@ try {
     await page.goto(url); // , { waitUntil: 'domcontentloaded' });
     // when loading, the button text is empty -> need to wait for some text {'get', 'in library', 'requires base game'} -> just wait for e or i to not be too specific; :text-matches("\w+") somehow didn't work - https://github.com/vogler/free-games-claimer/issues/375
     // was using locator('...').first().waitFor(), but that at some point led to exception locator.waitFor: Error: Can't query n-th element
-    await page.waitForFunction(
+    const state = await page.waitForFunction(
       sel => {
         const btn = document.querySelector(sel);
-        return btn && (/[ei]/i).test(btn.textContent) && btn.textContent != 'Loading';
+        if (btn && (/[ei]/i).test(btn.textContent) && btn.textContent != 'Loading') return 'ready';
+        if ((/currently unavailable in your platform or region/i).test(document.body?.innerText ?? '')) return 'unavailable';
       },
       BUY_BUTTON_SELECTOR,
     );
+    if (await state.jsonValue() == 'unavailable') {
+      console.error('  This content is currently unavailable in your platform or region:', url);
+      game = db.data[user][game_id] ??= { title: game_id, time: datetime(), url: page.url() };
+      game.status = 'unavailable-in-region';
+      notify_games.push({ title: game.title, url, status: 'unavailable-in-region' });
+      if (cfg.time) console.timeEnd('claim game');
+      continue;
+    }
     const purchaseBtn = page.locator(BUY_BUTTON_SELECTOR).first();
     const btnText = (await purchaseBtn.innerText()).toLowerCase(); // barrier to block until page is loaded
 
