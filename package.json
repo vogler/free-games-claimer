@@ -11,6 +11,9 @@
   "license": "AGPL-3.0-only",
   "main": "index.js",
   "scripts": {
+    "start": "node index.js",
+    "loop": "node index.js --loop",
+    "mi": "bun mi.ts",
     "lint": "npx eslint .",
     "docker:build": "docker build . -t ghcr.io/vogler/free-games-claimer",
     "docker:build-log": "(docker buildx build --progress=plain . -t ghcr.io/vogler/free-games-claimer; docker image ls) 2>&1 | tee data/docker-build.log",
