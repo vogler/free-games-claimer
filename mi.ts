@@ -342,6 +342,9 @@ const main = async (): Promise<void> => {
     const wasAlreadyCheckedIn = initialStatus.isCheckedIn;
 
     const finalStatus = await claimDailyPoints(page, region);
+    if (!finalStatus.isLoggedIn || !finalStatus.isCheckedIn) {
+      throw new Error('Daily check-in failed: Points Center did not confirm completion.');
+    }
 
     const record: CheckInRecord = {
       date: datetime(),
