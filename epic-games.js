@@ -258,7 +258,18 @@ try {
       urls.push(baseUrl); // add base game to the list of games to claim
       urls.push(url); // add add-on itself again
     } else { // GET
-      console.log('  Not in library yet! Click', btnText);
+      console.log('  Not in library yet!');
+      if (cfg.dryrun) {
+        console.log('  DRYRUN=1 -> Skip order!');
+        notify_game.status = 'skipped';
+        if (cfg.time) console.timeEnd('claim game');
+        continue;
+      }
+      if (cfg.interactive && !await confirm()) {
+        if (cfg.time) console.timeEnd('claim game');
+        continue;
+      }
+      console.log('  Click', btnText);
       await purchaseBtn.click({ delay: 11 }); // got stuck here without delay (or mouse move), see #75, 1ms was also enough
 
       // click Continue if 'Device not supported. This product is not compatible with your current device.' - avoided by Windows userAgent?
@@ -276,8 +287,29 @@ try {
         await page.locator('button:has-text("Accept")').click();
       }).catch(_ => { });
 
-      // it then creates an iframe for the purchase
-      await page.waitForSelector(CHECKOUT_IFRAME_SELECTOR); // TODO needed?
+      const directClaimPromises = state => [
+        page.locator('#launcher-onboard-install-prompt-title').waitFor({ state }),
+        page.locator('button:has-text("Yes, it\'s installed")').waitFor({ state }),
+        page.locator('text=Download the Epic Games Launcher to play').waitFor({ state }),
+        page.locator('text=Is Epic Games Launcher installed?').waitFor({ state }),
+        page.waitForFunction(sel => (/in library/i).test(document.querySelector(sel)?.textContent ?? ''), BUY_BUTTON_SELECTOR),
+      ];
+
+      // it then creates an iframe for the purchase, or claims free games directly without checkout
+      const outcome = await Promise.any([
+        page.waitForSelector(CHECKOUT_IFRAME_SELECTOR).then(() => 'checkout'),
+        ...directClaimPromises('visible').map(p => p.then(() => 'claimed')),
+      ]);
+      if (outcome == 'claimed') {
+        game.status = notify_game.status = 'claimed';
+        game.time = datetime(); // claimed time overwrites failed/dryrun time
+        console.log('  Claimed successfully (without checkout)!');
+        const p = screenshot(`${game_id}.png`);
+        if (!existsSync(p)) await page.screenshot({ path: p, fullPage: false });
+        if (cfg.time) console.timeEnd('claim game');
+        continue;
+      }
+
       const iframe = page.frameLocator(CHECKOUT_IFRAME_SELECTOR);
       // skip game if unavailable in region, https://github.com/vogler/free-games-claimer/issues/46 TODO check games for account's region
       if (await iframe.locator(':has-text("unavailable in your region")').count() > 0) {
@@ -297,16 +329,6 @@ try {
       }).catch(_ => { });
 
       if (cfg.debug) await page.pause();
-      if (cfg.dryrun) {
-        console.log('  DRYRUN=1 -> Skip order!');
-        notify_game.status = 'skipped';
-        if (cfg.time) console.timeEnd('claim game');
-        continue;
-      }
-      if (cfg.interactive && !await confirm()) {
-        if (cfg.time) console.timeEnd('claim game');
-        continue;
-      }
 
       // Playwright clicked before button was ready to handle event, https://github.com/vogler/free-games-claimer/issues/84#issuecomment-1474346591
       await iframe.locator('button:has-text("Add to library"):not(:has(.payment-loading--loading)), button:has-text("Place Order"):not(:has(.payment-loading--loading))').click({ delay: 11 });
@@ -334,13 +356,9 @@ try {
           await notify('epic-games: failed to challenge captcha. Please check.');
         }).catch(_ => { });
         await Promise.any([
-          page.locator('#launcher-onboard-install-prompt-title').waitFor({ state: 'attached' }),
-          page.locator('button:has-text("Yes, it\'s installed")').waitFor({ state: 'attached' }),
+          ...directClaimPromises('attached'),
           page.locator('text=It\'s all yours').waitFor({ state: 'attached' }), // TODO Bundle: got stuck here, but normal game now as well
-          page.locator('text=Download the Epic Games Launcher to play').waitFor({ state: 'attached' }),
-          page.locator('text=Is Epic Games Launcher installed?').waitFor({ state: 'attached' }),
           page.locator('text=Thank you').waitFor({ state: 'attached' }),
-          page.locator(BUY_BUTTON_SELECTOR).filter({ hasText: /in library/i }).waitFor({ state: 'attached' }),
         ]);
         game.status = 'claimed';
         game.time = datetime(); // claimed time overwrites failed/dryrun time
