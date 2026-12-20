@@ -62,32 +62,21 @@ const getCheckInStatus = async (page: Page, region: string): Promise<CheckInStat
     }
   }, region);
 
-  if (apiData?.data) {
-    const isLoggedIn = Boolean(apiData.data.isLoggedIn);
-    const taskGroup = apiData.data.taskGroups?.[0];
-    const checkIn = taskGroup?.dailyCheckIn;
-    const isCheckedIn = Boolean(checkIn?.isCheckedIn);
-    const streak = Number(checkIn?.streakDay || checkIn?.streakDayInCycle || 0);
-    const total = Number(apiData.data.tokens || 0);
-    const cycleRewards = checkIn?.streakCycle?.cycleRewards || [];
-    const currentDayReward = cycleRewards.find((r: { dayInCycle: number; tokens: number }) => r.dayInCycle === checkIn?.streakDayInCycle);
-    const earned = currentDayReward?.tokens || 10;
-
-    return { isLoggedIn, isCheckedIn, streak, earned, total };
+  if (!apiData?.data) {
+    throw new Error(`Failed to fetch Mi Points Center task API for region "${region}".`);
   }
 
-  // Fallback: scrape directly from DOM
-  const totalText = await page.locator('.points-task__info-number').innerText().catch(() => '0');
-  const total = Number(totalText.replace(/,/g, '')) || 0;
+  const isLoggedIn = Boolean(apiData.data.isLoggedIn);
+  const taskGroup = apiData.data.taskGroups?.[0];
+  const checkIn = taskGroup?.dailyCheckIn;
+  const isCheckedIn = Boolean(checkIn?.isCheckedIn);
+  const streak = Number(checkIn?.streakDay || checkIn?.streakDayInCycle || 0);
+  const total = Number(apiData.data.tokens || 0);
+  const cycleRewards = checkIn?.streakCycle?.cycleRewards || [];
+  const currentDayReward = cycleRewards.find((r: { dayInCycle: number; tokens: number }) => r.dayInCycle === checkIn?.streakDayInCycle);
+  const earned = currentDayReward?.tokens || 10;
 
-  const earnedText = await page.locator('.points-task__day-token--today').innerText().catch(() => '+10');
-  const earned = Number(earnedText.replace(/\D/g, '')) || 10;
-
-  const hasCompletedDay = await page.locator('.points-task__day-title--completed').count() > 0;
-  const isButtonDisabled = await page.locator('button.points-task__info-login[disabled]').isVisible().catch(() => false);
-  const isCheckedIn = hasCompletedDay || isButtonDisabled;
-
-  return { isLoggedIn: true, isCheckedIn, streak: 1, earned, total };
+  return { isLoggedIn, isCheckedIn, streak, earned, total };
 };
 
 const ensureLoggedIn = async (page: Page, context: BrowserContext, region: string): Promise<void> => {
