@@ -52,7 +52,9 @@ There's also a `docker-compose.yml` which you can use as an alternative with `do
 3. Run `npm install && npx patchright install chromium` to install dependencies
 4. Optional: notifications are handled by [apprise](https://github.com/caronc/apprise). See its docs for setup instructions (e.g. `pipx install apprise` ([uv](https://github.com/astral-sh/uv) and [pipx](https://github.com/pypa/pipx) are recommended over [pip](https://stackoverflow.com/questions/75608323/how-do-i-solve-error-externally-managed-environment-every-time-i-use-pip-3))
 5. To get updates: `git pull; npm install`
-6. Run `node epic-games`, `node prime-gaming`, `node gog`...
+6. Run all claimers: `node index.js` (or `npm start`)
+   - Or run individually: `node epic-games`, `node prime-gaming`, `node gog`, `bun mi.ts`...
+7. To run continuously on a daily schedule: `node index.js --loop` (or `npm run loop`)
 
 Patchright/Playwright will download its Chromium to a cache in home ([doc](https://playwright.dev/docs/browsers#managing-browser-binaries)).
 If you are missing some dependencies for the browser on your system, you can use `npx patchright install chromium --with-deps`.
@@ -182,15 +184,106 @@ Unreal Engine has new assets to claim _every first Tuesday of a month_.
 It is safe to run the scripts every day.
 
 #### How to schedule?
-The container/scripts will claim currently available games and then exit.
-If you want it to run regularly, you have to schedule the runs yourself:
 
-- Linux/macOS: `crontab -e` ([example](https://github.com/vogler/free-games-claimer/discussions/56))
-- macOS: [launchd](https://stackoverflow.com/questions/132955/how-do-i-set-a-task-to-run-every-so-often)
-<!-- markdownlint-disable-next-line line-length -->
-- Windows: [task scheduler](https://active-directory-wp.com/docs/Usage/How_to_add_a_cron_job_on_Windows/Scheduled_tasks_and_cron_jobs_on_Windows/index.html) ([example](https://github.com/vogler/free-games-claimer/wiki/%5BHowTo%5D-Schedule-runs-on-Windows)), [other options](https://stackoverflow.com/questions/132971/what-is-the-windows-version-of-cron), or just put the command in a `.bat` file in Autostart if you restart often...
-- any OS: use a process manager like [pm2](https://pm2.keymetrics.io/docs/usage/restart-strategies/)
-- Docker Compose `command: bash -c "node epic-games; node prime-gaming; node gog; echo sleeping; sleep 1d"` additionally add `restart: unless-stopped` to it.
+The container and individual scripts claim currently available games/points and then exit.
+An integrated continuous scheduler is planned (see TODO below). In the meantime, you can schedule runs using a process manager or your operating system's native tools:
+
+<details>
+  <summary><b>Cross-Platform: PM2 Process Manager (macOS / Linux / Windows)</b></summary>
+
+[PM2](https://pm2.keymetrics.io/) is a cross-platform process manager with built-in cron scheduling and automatic system boot startup:
+
+```sh
+# 1. Install PM2 globally
+npm install -g pm2
+
+# 2. Start script with daily cron restart (e.g. at 09:00 AM every day)
+pm2 start "bun mi.ts" --name "fgc-mi" --cron-restart "0 9 * * *" --no-autorestart
+
+# 3. Save configuration and register system boot startup
+pm2 save
+pm2 startup
+```
+
+Useful PM2 commands:
+- View status: `pm2 status`
+- View logs: `pm2 logs fgc-mi`
+- Run on demand: `pm2 restart fgc-mi`
+</details>
+
+<details>
+  <summary><b>Linux: <code>cron</code></b></summary>
+
+Edit your user crontab with `crontab -e` and add:
+```cron
+0 9 * * * cd /path/to/free-games-claimer && /usr/local/bin/bun mi.ts >> data/cron.log 2>&1
+```
+</details>
+
+<details>
+  <summary><b>Windows: Task Scheduler</b></summary>
+
+Run in PowerShell to register a daily task:
+```powershell
+$Action = New-ScheduledTaskAction -Execute "bun.exe" -Argument "mi.ts" -WorkingDirectory "C:\path\to\free-games-claimer"
+$Trigger = New-ScheduledTaskTrigger -Daily -At 9am
+Register-ScheduledTask -TaskName "FGC_Xiaomi" -Action $Action -Trigger $Trigger
+```
+*(Or follow the [Windows Task Scheduler GUI Guide](https://github.com/vogler/free-games-claimer/wiki/%5BHowTo%5D-Schedule-runs-on-Windows)).*
+</details>
+
+<details>
+  <summary><b>macOS: Native <code>launchd</code> (LaunchAgent)</b></summary>
+
+If you want to schedule natively on macOS without third-party process managers, you can create a user `LaunchAgent`. A benefit of `launchd` over `cron` on macOS laptops is that if your Mac was asleep when the job was scheduled, `launchd` will **run the missed job as soon as your Mac wakes up**.
+
+1. Create `~/Library/LaunchAgents/com.vogler.fgc-mi.plist`:
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.vogler.fgc-mi</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/usr/local/bin/bun</string>
+        <string>/path/to/free-games-claimer/mi.ts</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>/path/to/free-games-claimer</string>
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>9</integer>
+        <key>Minute</key>
+        <integer>0</integer>
+    </dict>
+    <key>StandardOutPath</key>
+    <string>/path/to/free-games-claimer/data/launchd-mi.log</string>
+    <key>StandardErrorPath</key>
+    <string>/path/to/free-games-claimer/data/launchd-mi.err</string>
+</dict>
+</plist>
+```
+*(Replace `/usr/local/bin/bun` with your `which bun` path, and `/path/to/free-games-claimer` with your repository path).*
+
+2. Load the agent:
+```sh
+launchctl load ~/Library/LaunchAgents/com.vogler.fgc-mi.plist
+```
+To unload: `launchctl unload ~/Library/LaunchAgents/com.vogler.fgc-mi.plist`
+</details>
+
+<details>
+  <summary><b>Docker / Docker Compose</b></summary>
+
+In `docker-compose.yml`, set the command to run in a loop with a 1-day sleep:
+```yaml
+command: bash -c "bun mi.ts; node epic-games.js; node prime-gaming.js; node gog.js; echo 'Sleeping 1 day...'; sleep 1d"
+restart: unless-stopped
+```
+</details>
 
 TODO: ~~add some server-mode where the script just keeps running and claims games e.g. every day.~~
 
