@@ -183,7 +183,10 @@ const ensureLoggedIn = async (page: Page, context: BrowserContext, region: strin
         if (lastIdentityError) {
           throw new Error(`Xiaomi verification error: ${lastIdentityError}`);
         }
-        const domError = await page.locator('[class*="Notification"], [class*="tips"], [class*="error"], [role="alert"]').first().innerText().catch(() => '');
+        const errorLocator = page.locator('[class*="Notification"], [class*="tips"], [class*="error"], [role="alert"]').first();
+        const domError = await errorLocator.isVisible().catch(() => false)
+          ? await errorLocator.innerText({ timeout: 1000 }).catch(() => '')
+          : '';
         if (domError && !domError.includes('Senden') && !domError.includes('Send') && !domError.includes('Hilfe') && !domError.includes('Help')) {
           throw new Error(`Xiaomi verification error: ${domError}`);
         }
