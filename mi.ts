@@ -162,8 +162,8 @@ const ensureLoggedIn = async (page: Page, context: BrowserContext, region: strin
   try {
     // Check if 2FA / Identity verification page appears
     const is2FARequired = await Promise.race([
-      page.waitForURL(url => url.pathname.includes('/fe/service/identity') || url.pathname.includes('verify'), { timeout: 15000 }).then(() => true).catch(() => false),
-      page.waitForURL(url => !url.hostname.includes('account.xiaomi.com') && (url.hostname.includes('mi.com') || url.hostname.includes('buy.mi.com')), { timeout: 15000 }).then(() => false).catch(() => false),
+      page.waitForURL(url => url.pathname.includes('/fe/service/identity') || url.pathname.includes('verify'), { timeout: cfg.login_timeout }).then(() => true).catch(() => false),
+      page.waitForURL(url => !url.hostname.includes('account.xiaomi.com') && (url.hostname.includes('mi.com') || url.hostname.includes('buy.mi.com')), { timeout: cfg.login_timeout }).then(() => false).catch(() => false),
     ]);
 
     if (is2FARequired && page.url().includes('account.xiaomi.com')) {
