@@ -85,17 +85,26 @@ try {
         process.exit(1);
       }
     }
-    await page.waitForURL(`${BASE_URL}/claims/home?signedIn=true`);
+    await page.waitForURL(/https:\/\/luna\.amazon\.[a-z.]+\/claims\/home\?.*signedIn=true/); // regional redirect, e.g. luna.amazon.de
     if (!cfg.debug) context.setDefaultTimeout(cfg.timeout);
   }
   user = await page.locator('[data-a-target="user-dropdown-first-name-text"]').first().innerText();
   console.log(`Signed in as ${user}`);
+  const origin = new URL(page.url()).origin; // luna.amazon.com redirects to a regional domain
+  const absUrl = href => new URL(href, origin).href;
   // await page.click('button[aria-label="User dropdown and more options"]');
   // const twitch = await page.locator('[data-a-target="TwitchDisplayName"]').first().innerText();
   // console.log(`Twitch user name is ${twitch}`);
   db.data[user] ||= {};
 
-  if (await page.getByRole('button', { name: 'Try Prime' }).count()) {
+  // don't click anything on pages that offer a Prime subscription
+  const offersPrime = async p => {
+    const l = p.locator('button:has-text("Try Prime"), a:has-text("Try Prime"), button:has-text("Start your free trial"), a:has-text("Start your free trial")');
+    for (let i = 0, n = await l.count(); i < n; i++) if (await l.nth(i).isVisible()) return true;
+    return false;
+  };
+  await page.waitForTimeout(8000); // button is added late, was missed when checking right away
+  if (await offersPrime(page)) {
     console.error('User is currently not an Amazon Prime member, so no games to claim. Exit!');
     await context.close();
     process.exit(1);
@@ -159,7 +168,7 @@ try {
     await card.scrollIntoViewIfNeeded();
     const title = await (await card.locator('.item-card-details__body__primary')).innerText();
     const slug = await (await card.locator('a')).getAttribute('href');
-    const url = BASE_URL + slug.split('?')[0];
+    const url = absUrl(slug).split('?')[0];
     console.log('Current free game:', chalk.blue(title));
     if (cfg.pg_timeLeft && await skipBasedOnTime(url)) continue;
     if (cfg.dryrun) continue;
@@ -177,7 +186,7 @@ try {
   for (const card of external) { // need to get data incl. URLs in this loop and then navigate in another, otherwise .all() would update after coming back and .elementHandles() like above would lead to error due to page navigation: elementHandle.$: Protocol error (Page.adoptNode)
     const title = await card.locator('.item-card-details__body__primary').innerText();
     const slug = await card.locator('a:has-text("Claim")').first().getAttribute('href');
-    const url = BASE_URL + slug.split('?')[0];
+    const url = absUrl(slug).split('?')[0];
     // await (await card.$('text=Claim')).click(); // goes to URL of game, no need to wait
     external_info.push({ title, url });
   }
@@ -192,6 +201,8 @@ try {
     if (cfg.pg_timeLeft && await skipBasedOnTime(url)) continue;
     if (cfg.dryrun) continue;
     if (cfg.interactive && !await confirm()) continue;
+    await page.waitForTimeout(3000);
+    if (await offersPrime(page)) throw new Error('Page offers a Prime subscription, not claiming!');
     await Promise.any([page.click('[data-a-target="buy-box"] .tw-button:has-text("Get game")'), page.click('[data-a-target="buy-box"] .tw-button:has-text("Claim")'), page.click('.tw-button:has-text("Complete Claim")'), page.waitForSelector('div:has-text("Link game account")'), page.waitForSelector('.thank-you-title:has-text("Success")')]); // waits for navigation
     db.data[user][title] ||= { title, time: datetime(), url, store };
     const notify_game = { title, url };
@@ -382,7 +393,7 @@ try {
     const dlcs = await Promise.all(cards.map(async card => ({
       game: await card.locator('.item-card-details__body p').innerText(),
       title: await card.locator('.item-card-details__body__primary').innerText(),
-      url: BASE_URL + await card.locator('a').first().getAttribute('href'),
+      url: absUrl(await card.locator('a').first().getAttribute('href')),
     })));
     // console.log(dlcs);
 
