@@ -7,6 +7,7 @@ import { existsSync, writeFileSync } from 'fs';
 import { resolve, jsonDb, datetime, dateFromStr, filenamify, prompt, confirm, notify, html_game_list, handleSIGINT } from './src/util.js';
 import { cfg } from './src/config.js';
 import { getMobileGames } from './src/epic-games-mobile.js';
+import { isFreeButton, isFreeOrder } from './src/free-guard.js';
 
 const getGameUrls = async (country, body) => {
   if (!body) {
@@ -202,16 +203,25 @@ try {
       continue;
     }
     await page.goto(url); // , { waitUntil: 'domcontentloaded' });
-    // when loading, the button text is empty -> need to wait for some text {'get', 'in library', 'requires base game'} -> just wait for e or i to not be too specific; :text-matches("\w+") somehow didn't work - https://github.com/vogler/free-games-claimer/issues/375
+    // when loading, the button text is empty -> need to wait for some text {'get', 'in library', 'requires base game'} -> just wait for any letter to not be too specific ('Buy Now' has no e or i); :text-matches("\w+") somehow didn't work - https://github.com/vogler/free-games-claimer/issues/375
     // was using locator('...').first().waitFor(), but that at some point led to exception locator.waitFor: Error: Can't query n-th element
     const state = await page.waitForFunction(
       sel => {
         const btn = document.querySelector(sel);
-        if (btn && (/[ei]/i).test(btn.textContent) && btn.textContent != 'Loading') return 'ready';
+        if (btn && (/[a-z]/i).test(btn.textContent) && btn.textContent.trim() != 'Loading') return 'ready';
         if ((/currently unavailable in your platform or region/i).test(document.body?.innerText ?? '')) return 'unavailable';
       },
       BUY_BUTTON_SELECTOR,
-    );
+    ).catch(_ => null);
+    if (!state) { // e.g. age gate; don't let this stop the script from claiming the other games
+      console.error('  Found no button to claim:', url);
+      await page.screenshot({ path: screenshot('failed', `${game_id}_${filenamify(datetime())}.png`) });
+      game = db.data[user][game_id] ??= { title: game_id, time: datetime(), url: page.url() };
+      game.status = 'failed';
+      notify_games.push({ title: game.title, url, status: 'failed' });
+      if (cfg.time) console.timeEnd('claim game');
+      continue;
+    }
     if (await state.jsonValue() == 'unavailable') {
       console.error('  This content is currently unavailable in your platform or region:', url);
       game = db.data[user][game_id] ??= { title: game_id, time: datetime(), url: page.url() };
@@ -273,11 +283,18 @@ try {
       const baseUrl = 'https://store.epicgames.com' + await page.locator('a:has-text("Overview")').getAttribute('href');
       console.log('  Base game:', baseUrl);
       // await page.click('a:has-text("Overview")');
-      // TODO handle this via function call for base game above since this will never terminate if DRYRUN=1
-      urls.push(baseUrl); // add base game to the list of games to claim
-      urls.push(url); // add add-on itself again
+      if (urls.filter(u => u == url).length < 2) { // only retry once, otherwise this never terminates if the base game is not claimed (paid, DRYRUN=1)
+        urls.push(baseUrl); // add base game to the list of games to claim; skipped below if it is not free
+        urls.push(url); // add add-on itself again
+      }
     } else { // GET
       console.log('  Not in library yet!');
+      if (!isFreeButton(btnText)) {
+        console.error(`  Not free! Button is '${btnText}' -> Skip!`);
+        game.status = notify_game.status = 'failed:not-free';
+        if (cfg.time) console.timeEnd('claim game');
+        continue;
+      }
       if (cfg.dryrun) {
         console.log('  DRYRUN=1 -> Skip order!');
         notify_game.status = 'skipped';
@@ -350,7 +367,16 @@ try {
       if (cfg.debug) await page.pause();
 
       // Playwright clicked before button was ready to handle event, https://github.com/vogler/free-games-claimer/issues/84#issuecomment-1474346591
-      await iframe.locator('button:has-text("Add to library"):not(:has(.payment-loading--loading)), button:has-text("Place Order"):not(:has(.payment-loading--loading))').click({ delay: 11 });
+      const orderBtn = iframe.locator('button:has-text("Add to library"):not(:has(.payment-loading--loading)), button:has-text("Place Order"):not(:has(.payment-loading--loading))');
+      const orderText = await orderBtn.innerText();
+      if (!isFreeOrder(orderText, await iframe.locator('body').innerText())) {
+        console.error(`  Not free! Order button is '${orderText}' and the total is not zero -> Skip!`);
+        await page.screenshot({ path: screenshot('failed', `${game_id}_${filenamify(datetime())}.png`) });
+        game.status = notify_game.status = 'failed:not-free';
+        if (cfg.time) console.timeEnd('claim game');
+        continue;
+      }
+      await orderBtn.click({ delay: 11 });
 
       // I Agree button is only shown for EU accounts! https://github.com/vogler/free-games-claimer/pull/7#issuecomment-1038964872
       const btnAgree = iframe.locator('button:has-text("I Accept")');
