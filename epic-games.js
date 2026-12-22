@@ -5,6 +5,7 @@ import chalk from 'chalk';
 import path from 'path';
 import { existsSync, writeFileSync } from 'fs';
 import { resolve, jsonDb, datetime, dateFromStr, filenamify, prompt, confirm, notify, html_game_list, handleSIGINT } from './src/util.js';
+import { AGE_GATE, parseBirthday, passAgeGate } from './src/birthday.js';
 import { cfg } from './src/config.js';
 import { getMobileGames } from './src/epic-games-mobile.js';
 
@@ -223,8 +224,18 @@ try {
     const purchaseBtn = page.locator(BUY_BUTTON_SELECTOR).first();
     const btnText = (await purchaseBtn.innerText()).toLowerCase(); // barrier to block until page is loaded
 
-    // click Continue if 'This game contains mature content recommended only for ages 18+'
-    if (await page.locator('button:has-text("Continue")').count() > 0) {
+    if (await page.locator(AGE_GATE).count()) { // 'To continue, please provide your date of birth'
+      const birthday = parseBirthday(cfg.eg_birthday);
+      if (birthday) console.log('  Age check: entering date of birth from EG_BIRTHDAY.');
+      if (!birthday || !await passAgeGate(page, birthday).catch(_ => false)) {
+        console.error(`  Age check: ${birthday ? 'EG_BIRTHDAY was not accepted' : 'set EG_BIRTHDAY=YYYY-MM-DD'} or claim this game manually:`, url);
+        game = db.data[user][game_id] ??= { title: game_id, time: datetime(), url: page.url() };
+        game.status = 'failed:age-check';
+        notify_games.push({ title: game.title, url, status: 'failed' });
+        if (cfg.time) console.timeEnd('claim game');
+        continue;
+      }
+    } else if (await page.locator('button:has-text("Continue")').count() > 0) { // click Continue if 'This game contains mature content recommended only for ages 18+'
       console.log('  This game contains mature content recommended only for ages 18+');
       if (await page.locator('[data-testid="AgeSelect"]').count()) {
         console.error('  Got "To continue, please provide your date of birth" - This shouldn\'t happen due to cookie set above. Please report to https://github.com/vogler/free-games-claimer/issues/275');

@@ -34,6 +34,7 @@ export const cfg = {
   eg_password: process.env.EG_PASSWORD || process.env.PASSWORD,
   eg_otpkey: process.env.EG_OTPKEY,
   eg_parentalpin: process.env.EG_PARENTALPIN,
+  eg_birthday: process.env.EG_BIRTHDAY, // YYYY-MM-DD, entered if a game asks for the date of birth
   eg_mobile: process.env.EG_MOBILE != '0', // claim mobile games
   // auth prime-gaming
   pg_email: process.env.PG_EMAIL || process.env.EMAIL,
