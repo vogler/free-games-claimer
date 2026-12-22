@@ -203,16 +203,25 @@ try {
       continue;
     }
     await page.goto(url); // , { waitUntil: 'domcontentloaded' });
-    // when loading, the button text is empty -> need to wait for some text {'get', 'in library', 'requires base game'} -> just wait for e or i to not be too specific; :text-matches("\w+") somehow didn't work - https://github.com/vogler/free-games-claimer/issues/375
+    // when loading, the button text is empty -> need to wait for some text {'get', 'in library', 'requires base game'} -> just wait for any letter to not be too specific ('Buy Now' has no e or i); :text-matches("\w+") somehow didn't work - https://github.com/vogler/free-games-claimer/issues/375
     // was using locator('...').first().waitFor(), but that at some point led to exception locator.waitFor: Error: Can't query n-th element
     const state = await page.waitForFunction(
       sel => {
         const btn = document.querySelector(sel);
-        if (btn && (/[ei]/i).test(btn.textContent) && btn.textContent != 'Loading') return 'ready';
+        if (btn && (/[a-z]/i).test(btn.textContent) && btn.textContent.trim() != 'Loading') return 'ready';
         if ((/currently unavailable in your platform or region/i).test(document.body?.innerText ?? '')) return 'unavailable';
       },
       BUY_BUTTON_SELECTOR,
-    );
+    ).catch(_ => null);
+    if (!state) { // e.g. age gate; don't let this stop the script from claiming the other games
+      console.error('  Found no button to claim:', url);
+      await page.screenshot({ path: screenshot('failed', `${game_id}_${filenamify(datetime())}.png`) });
+      game = db.data[user][game_id] ??= { title: game_id, time: datetime(), url: page.url() };
+      game.status = 'failed';
+      notify_games.push({ title: game.title, url, status: 'failed' });
+      if (cfg.time) console.timeEnd('claim game');
+      continue;
+    }
     if (await state.jsonValue() == 'unavailable') {
       console.error('  This content is currently unavailable in your platform or region:', url);
       game = db.data[user][game_id] ??= { title: game_id, time: datetime(), url: page.url() };
