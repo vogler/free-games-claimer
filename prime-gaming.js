@@ -367,7 +367,9 @@ try {
   }
 
   // https://github.com/vogler/free-games-claimer/issues/55
-  if (cfg.pg_claimdlc) {
+  if (cfg.pg_claimdlc && !await page.locator('button[data-type="InGameLoot"]').count()) { // other filter buttons are loaded since we clicked 'Game' above
+    console.log('Currently no in-game content offered!');
+  } else if (cfg.pg_claimdlc) {
     console.log('Trying to claim in-game content...');
     await page.click('button[data-type="InGameLoot"]');
     const loot = page.locator('div[data-a-target="offer-list-IN_GAME_LOOT"]');
