@@ -156,7 +156,8 @@ try {
         await page.click('button[type="submit"]');
       }).catch(_ => { });
     }
-    await page.waitForURL(URL_CLAIM);
+    // don't wait for URL_CLAIM: the store may redirect to a URL without the locale (/free-games)
+    await page.locator('egs-navigation[isloggedin="true"]').waitFor({ state: 'attached' });
     if (!cfg.debug) context.setDefaultTimeout(cfg.timeout);
   }
   promotions ??= await page.waitForResponse(isPromotions, { timeout: 5000 }).catch(() => null);

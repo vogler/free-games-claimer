@@ -85,7 +85,8 @@ try {
         process.exit(1);
       }
     }
-    await page.waitForURL(`${BASE_URL}/claims/home?signedIn=true`);
+    // don't wait for the exact URL with ?signedIn=true: it may be missing or on a regional domain
+    await page.waitForSelector('[data-a-target="user-dropdown-first-name-text"]');
     if (!cfg.debug) context.setDefaultTimeout(cfg.timeout);
   }
   user = await page.locator('[data-a-target="user-dropdown-first-name-text"]').first().innerText();
@@ -196,8 +197,10 @@ try {
     db.data[user][title] ||= { title, time: datetime(), url, store };
     const notify_game = { title, url };
     notify_games.push(notify_game); // status is updated below
-    if (await page.locator('div:has-text("Link game account")').count() // TODO still needed? epic games store just has 'Link account' as the button text now.
-       || await page.locator('div:has-text("Link account")').count()) {
+    // 'Link account' is also part of the claim page if the account is already linked -> only report it if the claim is not confirmed
+    const claimConfirmed = () => page.waitForSelector('text=/^(Success, .+ will be available|Collected on$)/', { timeout: 20000 }).then(_ => true).catch(_ => false);
+    if ((await page.locator('div:has-text("Link game account")').count() // TODO still needed? epic games store just has 'Link account' as the button text now.
+       || await page.locator('div:has-text("Link account")').count()) && !await claimConfirmed()) {
       console.error('  Account linking is required to claim this offer!');
       notify_game.status = `failed: need account linking for ${store}`;
       db.data[user][title].status = 'failed: need account linking';
@@ -366,7 +369,9 @@ try {
   }
 
   // https://github.com/vogler/free-games-claimer/issues/55
-  if (cfg.pg_claimdlc) {
+  if (cfg.pg_claimdlc && !await page.locator('button[data-type="InGameLoot"]').count()) { // other filter buttons are loaded since we clicked 'Game' above
+    console.log('Currently no in-game content offered!');
+  } else if (cfg.pg_claimdlc) {
     console.log('Trying to claim in-game content...');
     await page.click('button[data-type="InGameLoot"]');
     const loot = page.locator('div[data-a-target="offer-list-IN_GAME_LOOT"]');
