@@ -197,8 +197,10 @@ try {
     db.data[user][title] ||= { title, time: datetime(), url, store };
     const notify_game = { title, url };
     notify_games.push(notify_game); // status is updated below
-    if (await page.locator('div:has-text("Link game account")').count() // TODO still needed? epic games store just has 'Link account' as the button text now.
-       || await page.locator('div:has-text("Link account")').count()) {
+    // 'Link account' is also part of the claim page if the account is already linked -> only report it if the claim is not confirmed
+    const claimConfirmed = () => page.waitForSelector('text=/^(Success, .+ will be available|Collected on$)/', { timeout: 20000 }).then(_ => true).catch(_ => false);
+    if ((await page.locator('div:has-text("Link game account")').count() // TODO still needed? epic games store just has 'Link account' as the button text now.
+       || await page.locator('div:has-text("Link account")').count()) && !await claimConfirmed()) {
       console.error('  Account linking is required to claim this offer!');
       notify_game.status = `failed: need account linking for ${store}`;
       db.data[user][title].status = 'failed: need account linking';
