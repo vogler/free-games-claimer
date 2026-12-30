@@ -12,7 +12,7 @@ console.log(datetime(), 'started checking gog');
 
 const db = await jsonDb('gog.json', {});
 
-if (cfg.width < 1280) { // otherwise 'Sign in' and #menuUsername are hidden (but attached to DOM), see https://github.com/vogler/free-games-claimer/issues/335
+if (cfg.width < 1280) { // otherwise 'Sign in' and the account button are hidden (but attached to DOM), see https://github.com/vogler/free-games-claimer/issues/335
   console.error(`Window width is set to ${cfg.width} but needs to be at least 1280 for GOG!`);
   process.exit(1);
 }
@@ -48,11 +48,11 @@ try {
   await page.goto(URL_CLAIM, { waitUntil: 'domcontentloaded' }); // default 'load' takes forever
 
   // page.click('#CybotCookiebotDialogBodyLevelButtonLevelOptinAllowAll').catch(_ => { }); // does not work reliably, solved by setting CookieConsent above
-  const signIn = page.locator('a:has-text("Sign in")').first();
-  // TODO for the below signIn.waitFor(), patchright failed most of the time with: locator.waitFor: JSHandles can be evaluated only in the context they were created!
-  // await Promise.any([signIn.waitFor(), page.waitForSelector('#menuUsername')]);
-  const username = page.locator('#menuUsername').first();
-  while (await signIn.isVisible() && !await username.isVisible()) {
+  // Both buttons are always in the DOM, only the one matching the login state is visible. No .first() since patchright then may throw "Can't query n-th element".
+  const signIn = page.locator('button.menu-v3__top-bar-anonymous-only[gog-menu-v3-auth-action="login"]');
+  const account = page.locator('button.menu-v3__top-bar-logged-in-only[gog-menu-v3-dropdown-trigger="user"]');
+  await Promise.any([signIn.waitFor(), account.waitFor()]);
+  while (await signIn.isVisible() && !await account.isVisible()) {
     console.error('Not signed!');
     if (cfg.nowait) process.exit(1);
     await signIn.click();
@@ -72,6 +72,13 @@ try {
         await iframe.locator('#login_username').fill(email);
       }
       await iframe.locator('#login_password').fill(password);
+      // Cloudflare Turnstile: the login button stays disabled until 'Verify you are human' was confirmed
+      await page.waitForTimeout(3000); // may pass without interaction
+      if (await iframe.locator('#login_login').isDisabled()) {
+        console.error('Login button is disabled, likely due to a captcha! Please confirm that you are human in the browser, the script then continues.');
+        if (cfg.novnc_port) console.info(`Open http://localhost:${cfg.novnc_port} to solve it inside the docker container.`);
+        await notify('gog: got captcha during login. Please solve it in the browser.');
+      }
       await iframe.locator('#login_login').click();
       await page.waitForTimeout(2000); // TODO patchright waits forever for MFA locator otherwise
       // handle MFA, but don't await it
@@ -90,7 +97,7 @@ try {
         notify('gog: got captcha during login. Please check.');
         // TODO solve reCAPTCHA?
       }).catch(_ => { });
-      await page.waitForSelector('#menuUsername');
+      await account.waitFor();
     } else {
       console.log('Waiting for you to login in the browser.');
       await notify('gog: no longer signed in and not enough options set for automatic login.');
@@ -100,10 +107,16 @@ try {
         process.exit(1);
       }
     }
-    await page.waitForSelector('#menuUsername');
+    await account.waitFor();
     if (!cfg.debug) context.setDefaultTimeout(cfg.timeout);
   }
-  user = await page.locator('#menuUsername').first().textContent(); // innerText is uppercase due to styling!
+  // The name is only in the (hidden) mobile menu and is 'Account' until the user data is loaded.
+  const usernameSelector = '.menu-v3__mobile-nav-account-name';
+  await page.waitForFunction(sel => {
+    const name = document.querySelector(sel)?.textContent.trim();
+    return name && name != 'Account';
+  }, usernameSelector);
+  user = (await page.locator(usernameSelector).textContent()).trim();
   console.log(`Signed in as ${user}`);
   db.data[user] ||= {};
 
