@@ -85,7 +85,8 @@ try {
         process.exit(1);
       }
     }
-    await page.waitForURL(`${BASE_URL}/claims/home?signedIn=true`);
+    // don't wait for the exact URL with ?signedIn=true: it may be missing or on a regional domain
+    await page.waitForSelector('[data-a-target="user-dropdown-first-name-text"]');
     if (!cfg.debug) context.setDefaultTimeout(cfg.timeout);
   }
   user = await page.locator('[data-a-target="user-dropdown-first-name-text"]').first().innerText();
