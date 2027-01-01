@@ -36,6 +36,30 @@ const URL_CLAIM = 'https://store.epicgames.com/en-US/free-games';
 const URL_LOGIN = 'https://www.epicgames.com/id/login?lang=en-US&noHostRedirect=true&redirectUrl=' + URL_CLAIM;
 const BUY_BUTTON_SELECTOR = 'button[data-testid="purchase-cta-button"], button[class*="_sidebarBuyButton"]';
 const CHECKOUT_IFRAME_SELECTOR = 'iframe[title="Checkout"], iframe[src*="checkout"], #webPurchaseContainer iframe';
+const AGE_COMBOBOX_SELECTOR = '[role="combobox"][aria-label="Month"]';
+
+// click Continue if 'This game contains mature content recommended only for ages 18+'
+const dismissAgeGate = async p => {
+  if (await p.locator('button:has-text("Continue")').count() == 0) return;
+  console.log('  This game contains mature content recommended only for ages 18+');
+  if (await p.locator(AGE_COMBOBOX_SELECTOR).count()) {
+    for (const [label, value] of [['Month', '01'], ['Day', '01'], ['Year', '1987']]) {
+      await p.locator(`[role="combobox"][aria-label="${label}"]`).click();
+      await p.getByRole('option', { name: value, exact: true }).click();
+    }
+  } else if (await p.locator('[data-testid="AgeSelect"]').count()) {
+    console.error('  Got "To continue, please provide your date of birth" - This shouldn\'t happen due to cookie set above. Please report to https://github.com/vogler/free-games-claimer/issues/275');
+    await p.locator('#month_toggle').click();
+    await p.locator('#month_menu li:has-text("01")').click();
+    await p.locator('#day_toggle').click();
+    await p.locator('#day_menu li:has-text("01")').click();
+    await p.locator('#year_toggle').click();
+    await p.locator('#year_menu li:has-text("1987")').click();
+  }
+  await p.click('button:has-text("Continue"):not([disabled])', { delay: 111, timeout: 10000 }).catch(_ => { });
+  await p.locator(AGE_COMBOBOX_SELECTOR).waitFor({ state: 'detached', timeout: 15000 }).catch(_ => { });
+  await p.waitForTimeout(2000);
+};
 
 console.log(datetime(), 'started checking epic-games');
 
@@ -204,15 +228,21 @@ try {
     await page.goto(url); // , { waitUntil: 'domcontentloaded' });
     // when loading, the button text is empty -> need to wait for some text {'get', 'in library', 'requires base game'} -> just wait for e or i to not be too specific; :text-matches("\w+") somehow didn't work - https://github.com/vogler/free-games-claimer/issues/375
     // was using locator('...').first().waitFor(), but that at some point led to exception locator.waitFor: Error: Can't query n-th element
-    const state = await page.waitForFunction(
-      sel => {
+    const waitForPage = ageSel => page.waitForFunction(
+      ([sel, ageSel]) => {
+        if (ageSel && document.querySelector(ageSel)) return 'age';
         const btn = document.querySelector(sel);
         if (btn && (/[ei]/i).test(btn.textContent) && btn.textContent != 'Loading') return 'ready';
         if ((/currently unavailable in your platform or region/i).test(document.body?.innerText ?? '')) return 'unavailable';
       },
-      BUY_BUTTON_SELECTOR,
-    );
-    if (await state.jsonValue() == 'unavailable') {
+      [BUY_BUTTON_SELECTOR, ageSel],
+    ).then(state => state.jsonValue());
+    let state = await waitForPage(`${AGE_COMBOBOX_SELECTOR}, [data-testid="AgeSelect"]`);
+    if (state == 'age') { // the purchase button may only load after the age gate
+      await dismissAgeGate(page);
+      state = await waitForPage();
+    }
+    if (state == 'unavailable') {
       console.error('  This content is currently unavailable in your platform or region:', url);
       game = db.data[user][game_id] ??= { title: game_id, time: datetime(), url: page.url() };
       game.status = 'unavailable-in-region';
@@ -220,24 +250,9 @@ try {
       if (cfg.time) console.timeEnd('claim game');
       continue;
     }
+    await dismissAgeGate(page);
     const purchaseBtn = page.locator(BUY_BUTTON_SELECTOR).first();
     const btnText = (await purchaseBtn.innerText()).toLowerCase(); // barrier to block until page is loaded
-
-    // click Continue if 'This game contains mature content recommended only for ages 18+'
-    if (await page.locator('button:has-text("Continue")').count() > 0) {
-      console.log('  This game contains mature content recommended only for ages 18+');
-      if (await page.locator('[data-testid="AgeSelect"]').count()) {
-        console.error('  Got "To continue, please provide your date of birth" - This shouldn\'t happen due to cookie set above. Please report to https://github.com/vogler/free-games-claimer/issues/275');
-        await page.locator('#month_toggle').click();
-        await page.locator('#month_menu li:has-text("01")').click();
-        await page.locator('#day_toggle').click();
-        await page.locator('#day_menu li:has-text("01")').click();
-        await page.locator('#year_toggle').click();
-        await page.locator('#year_menu li:has-text("1987")').click();
-      }
-      await page.click('button:has-text("Continue")', { delay: 111 });
-      await page.waitForTimeout(2000);
-    }
 
     let title;
     let bundle_includes;
