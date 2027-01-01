@@ -15,8 +15,8 @@ BROWSER="${BROWSER_DIR:-data/browser}"
 rm -f "/fgc/$BROWSER/SingletonLock"
 
 # Remove X server display lock, fix for `docker compose up` which reuses container which made it fail after initial run, https://github.com/vogler/free-games-claimer/issues/31
-# Maybe no longer needed after adding #478's -nolisten unix below
-rm -f /tmp/.X1-lock
+# Also remove the stale socket: otherwise vncserver says 'A VNC server is already running as :1' and exits with 2 whenever the container is restarted.
+rm -f /tmp/.X1-lock /tmp/.X11-unix/X1
 
 export DISPLAY=:1 # need to export this, otherwise playwright complains with 'Looks like you launched a headed browser without having a XServer running.'
 if [ -z "$VNC_PASSWORD" ]; then
@@ -25,7 +25,7 @@ if [ -z "$VNC_PASSWORD" ]; then
 else
 	# pw="-passwd $VNC_PASSWORD" # not supported anymore
 	pw="-rfbauth ~/.vnc/passwd"
-	mkdir ~/.vnc/
+	mkdir -p ~/.vnc/ # exists already when the container is restarted
 	echo "$VNC_PASSWORD" | /opt/TurboVNC/bin/vncpasswd -f >~/.vnc/passwd
 	pwt="with password"
 fi
